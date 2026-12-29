@@ -7,6 +7,7 @@ import net.hydra.jojomod.client.ClientNetworking;
 import net.hydra.jojomod.entity.projectile.SoftAndWetPlunderBubbleEntity;
 import net.hydra.jojomod.entity.stand.FollowingStandEntity;
 import net.hydra.jojomod.entity.stand.StandEntity;
+import net.hydra.jojomod.event.SavedArea;
 import net.hydra.jojomod.event.index.PowerTypes;
 import net.hydra.jojomod.event.powers.DamageHandler;
 import net.hydra.jojomod.event.powers.StandUser;
@@ -116,6 +117,10 @@ public abstract class WorldTickServer extends Level {
                 ((IEntityAndData) $$0x).roundabout$initialDayCheck(currentDay);
             }
         });
+    }
+    @Inject(method = "addFreshEntity", at = @At(value = "HEAD"))
+    private void roundabout$recordSpawn(Entity entity, CallbackInfoReturnable<Boolean> cir) {
+        SavedArea.onSpawn((ServerLevel) (Object) this, entity);
     }
     @Inject(method = "gameEvent", at = @At(value = "HEAD"), cancellable = true
             , require = 0)

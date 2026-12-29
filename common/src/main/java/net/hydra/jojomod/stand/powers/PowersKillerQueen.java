@@ -89,6 +89,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.phys.*;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import org.joml.Vector3f;
 
 import java.util.*;
@@ -3846,7 +3847,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         AABB area = victim.getBoundingBox().inflate(2);
         List<ItemEntity> oldItems = level.getEntitiesOfClass(ItemEntity.class, area);
         List<ExperienceOrb> oldOrbs = level.getEntitiesOfClass(ExperienceOrb.class, area);
-        CompoundTag whole = SavedItems.tagOf(victim);
+        CompoundTag whole = SavedArea.tagOf(victim);
 
         victim.hurt(source, damage);
         if (victim.isAlive()) { return; }
@@ -3855,7 +3856,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, area, i -> !oldItems.contains(i))) {
             items.put(item, item.getItem().copy());
         }
-        CompoundTag stripped = SavedItems.tagOf(victim);
+        CompoundTag stripped = SavedArea.tagOf(victim);
         stripped.putFloat("Health", whole.getFloat("Health"));
         fallen.put(victim.getId(), new Fallen(victim, whole, stripped, items,
                 level.getEntitiesOfClass(ExperienceOrb.class, area, orb -> !oldOrbs.contains(orb))));
@@ -3904,7 +3905,8 @@ public class PowersKillerQueen extends NewPunchingStand {
             player.setHealth(player.getMaxHealth());
         }
         if (player.isSpectator()) { player.setGameMode(GameType.byId(whole.getInt("playerGameType"))); }
-        player.teleportTo(level, body.getX(), body.getY(), body.getZ(), body.getYRot(), body.getXRot());
+        ListTag pos = whole.getList("Pos", Tag.TAG_DOUBLE);
+        player.teleportTo(level, pos.getDouble(0), pos.getDouble(1), pos.getDouble(2), body.getYRot(), body.getXRot());
 
         Inventory inventory = player.getInventory();
         if (intact && !soul.items.isEmpty() && inventory.isEmpty()) {
@@ -5334,7 +5336,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         float range = ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustRewindRange;
         combatSavedBTDinit();
         clearEntitiesSeconds();
-        savedItems = new SavedItems((ServerLevel) self.level(), pos, range);
+        savedArea = new SavedArea((ServerLevel) self.level(), pos, range);
 
         List<Entity> entities = MainUtil.genHitbox(this.self.level(),
                 pos.x(), pos.y(), pos.z(), range, range, range);
@@ -5349,7 +5351,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         }
     }
 
-    private SavedItems savedItems;
+    private SavedArea savedArea;
 
     public HashSet<Entity> getDayEntities(Vec3 pos) {
         float range = ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustRewindRange;
@@ -5392,7 +5394,10 @@ public class PowersKillerQueen extends NewPunchingStand {
     public void clearEntitiesSeconds() {
         combatSavedBTDinit();
         this.combatSavedBTD.clear();
-        savedItems = null;
+        if (savedArea != null) {
+            savedArea.close();
+            savedArea = null;
+        }
     }
 
     public int getMaxBitesTheDustDetonations() {
@@ -5443,7 +5448,7 @@ public class PowersKillerQueen extends NewPunchingStand {
 
         detectWhoBitedTheDust(target, false);
         restoreFallen();
-        savedItems.rewind(self, target);
+        savedArea.rewind(self, target);
 
         if (!bitedTheDust.isEmpty()) {
             if ( self instanceof Player player
@@ -5545,7 +5550,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         convertBitedTheDustCombatToDay();
         detectWhoBitedTheDust(target, true);
         restoreFallen();
-        savedItems.rewind(self, target);
+        savedArea.rewind(self, target);
         HashSet<Entity> list = getDayEntities(target.getPosition(1));
 
         btdTicks = 0;

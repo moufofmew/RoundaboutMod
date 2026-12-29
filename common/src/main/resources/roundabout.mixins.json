@@ -109,6 +109,7 @@
     "blocks.CoffinPreventWakeupMixin",
     "blocks.CoffinSetTimeToNightMixin",
     "blocks.CoffinSleepAtDayMixin",
+    "blocks.LevelChunkRewindMixin",
     "century_boy.CenturyBoyElytraCancel",
     "century_boy.CenturyBoyHeal",
     "century_boy.CenturyBoyPotion",

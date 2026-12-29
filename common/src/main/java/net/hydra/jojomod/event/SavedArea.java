@@ -9,20 +9,31 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.Clearable;
 import net.minecraft.world.Container;
 import net.minecraft.world.Containers;
 import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.npc.InventoryCarrier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
+import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.entity.vehicle.ContainerEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.ChiseledBookShelfBlockEntity;
-import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
@@ -31,27 +42,26 @@ import net.minecraft.world.phys.Vec3;
 import java.util.*;
 import java.util.stream.IntStream;
 
-public class SavedItems {
+public class SavedArea {
 
     private record Loose(Entity entity, CompoundTag tag) {}
     private record Stock(Entity owner, List<ItemStack> stacks) {}
-    private record Crate(BlockState state, CompoundTag tag) {}
 
-    private static final int MAX_CONTAINER_RANGE = 256;
+    private static final Set<SavedArea> ACTIVE = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final int MAX_BLOCK_ENTITY_RANGE = 256;
     private static final int[] ENTITY_SLOTS = IntStream.concat(IntStream.of(0, 400, 401), IntStream.range(500, 515)).toArray();
 
     private final ServerLevel level;
     private final AABB area;
-    private final long time;
     private final Map<UUID, Loose> loose = new HashMap<>();
     private final Map<UUID, Stock> stocks = new HashMap<>();
-    private final Map<BlockPos, Crate> crates = new HashMap<>();
-    private final List<ChunkPos> chunks = new ArrayList<>();
+    private final Map<BlockPos, BlockState> blocks = new HashMap<>();
+    private final Map<BlockPos, CompoundTag> blockEntities = new HashMap<>();
+    private final Set<UUID> born = new HashSet<>();
 
-    public SavedItems(ServerLevel level, Vec3 center, double range) {
+    public SavedArea(ServerLevel level, Vec3 center, double range) {
         this.level = level;
         area = AABB.ofSize(center, range * 2, range * 2, range * 2);
-        time = level.getGameTime();
 
         for (ServerPlayer player : level.players()) {
             if (area.intersects(player.getBoundingBox())) { closeMenu(player); }
@@ -61,20 +71,53 @@ public class SavedItems {
             if (!entity.isAlive() || entity instanceof StandEntity) { continue; }
             if (isLoose(entity)) {
                 loose.put(entity.getUUID(), new Loose(entity, tagOf(entity)));
-                continue;
             }
             List<ItemStack> stacks = new ArrayList<>();
             for (SlotAccess slot : slotsOf(entity, false)) { stacks.add(slot.get().copy()); }
             if (!stacks.isEmpty()) { stocks.put(entity.getUUID(), new Stock(entity, stacks)); }
         }
 
-        AABB scan = area.intersect(AABB.ofSize(center, MAX_CONTAINER_RANGE * 2, MAX_CONTAINER_RANGE * 2, MAX_CONTAINER_RANGE * 2));
+        AABB scan = area.intersect(AABB.ofSize(center, MAX_BLOCK_ENTITY_RANGE * 2, MAX_BLOCK_ENTITY_RANGE * 2, MAX_BLOCK_ENTITY_RANGE * 2));
         ChunkPos.rangeClosed(new ChunkPos(Mth.floor(scan.minX) >> 4, Mth.floor(scan.minZ) >> 4),
                 new ChunkPos(Mth.floor(scan.maxX) >> 4, Mth.floor(scan.maxZ) >> 4)).forEach(pos -> {
-            if (level.getChunkSource().getChunkNow(pos.x, pos.z) != null) { chunks.add(pos); }
+            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+            if (chunk != null) { chunk.getBlockEntities().values().forEach(this::saveBlockEntity); }
         });
-        for (BlockEntity crate : findCrates()) {
-            crates.put(crate.getBlockPos(), new Crate(crate.getBlockState(), crate.saveWithFullMetadata()));
+        ACTIVE.add(this);
+    }
+
+    public void close() { ACTIVE.remove(this); }
+
+    public static void onBlockChange(LevelChunk chunk, BlockPos pos, BlockState state) {
+        if (chunk.getLevel().isClientSide() || ACTIVE.isEmpty()) { return; }
+        BlockState old = chunk.getBlockState(pos);
+        if (old == state) { return; }
+        for (SavedArea saved : ACTIVE) {
+            if (saved.level != chunk.getLevel() || !saved.contains(pos) || saved.blocks.containsKey(pos)) { continue; }
+            BlockEntity entity = chunk.getBlockEntities().get(pos);
+            saved.blocks.put(pos.immutable(), entity instanceof PistonMovingBlockEntity piston ? piston.getMovedState() : old);
+            if (entity != null) { saved.saveBlockEntity(entity); }
+        }
+    }
+
+    public static void onSpawn(ServerLevel level, Entity entity) {
+        if (ACTIVE.isEmpty() || !isLoose(entity)) { return; }
+        Entity owner = entity instanceof TraceableEntity traceable ? traceable.getOwner() : null;
+        for (SavedArea saved : ACTIVE) {
+            if (saved.level == level && saved.area.contains(entity.position()) && level.players().stream().noneMatch(player ->
+                    !saved.stocks.containsKey(player.getUUID())
+                            && (player == owner || player.isDeadOrDying() && player.deathTime == 0 && player.distanceToSqr(entity) < 9))) {
+                saved.born.add(entity.getUUID());
+            }
+        }
+    }
+
+    private boolean contains(BlockPos pos) { return area.contains(Vec3.atCenterOf(pos)); }
+
+    private void saveBlockEntity(BlockEntity entity) {
+        if (contains(entity.getBlockPos()) && !(entity instanceof BeehiveBlockEntity)
+                && !(entity instanceof PistonMovingBlockEntity)) {
+            blockEntities.putIfAbsent(entity.getBlockPos().immutable(), entity.saveWithFullMetadata());
         }
     }
 
@@ -89,18 +132,18 @@ public class SavedItems {
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
             if (stocks.containsKey(player.getUUID())) { closeMenu(player); }
         }
+        rewindBlocks();
+        rewindBlockEntities();
+        rewindBlocks();
+        close();
         rewindLoose();
-        rewindCrates();
         for (Stock stock : stocks.values()) { rewindStock(stock, rewinder, host); }
     }
 
     private void rewindLoose() {
-        long elapsed = level.getGameTime() - time;
-        for (Entity entity : level.getEntities((Entity) null, area, SavedItems::isLoose)) {
-            int age = entity instanceof ItemEntity item ? item.getAge() : entity.tickCount;
-            boolean fromOutsider = ((TraceableEntity) entity).getOwner() instanceof Player player
-                    && !stocks.containsKey(player.getUUID());
-            if (!loose.containsKey(entity.getUUID()) && age <= elapsed && !fromOutsider) { entity.discard(); }
+        for (UUID uuid : born) {
+            Entity entity = level.getEntity(uuid);
+            if (entity != null) { entity.discard(); }
         }
 
         loose.forEach((uuid, saved) -> {
@@ -116,30 +159,21 @@ public class SavedItems {
         });
     }
 
-    private void rewindCrates() {
-        for (BlockEntity crate : findCrates()) {
-            Crate saved = crates.get(crate.getBlockPos());
-            if (saved == null || !crate.getBlockState().is(saved.state.getBlock())) {
-                ((Container) crate).clearContent();
-                crate.setChanged();
-            }
+    private void rewindBlocks() {
+        for (BlockPos pos : List.copyOf(blocks.keySet())) {
+            level.setBlock(pos, blocks.get(pos), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
         }
+    }
 
-        crates.forEach((pos, saved) -> {
-            BlockEntity crate = level.getBlockEntity(pos);
-            if (crate != null && crate.getBlockState().is(saved.state.getBlock())) {
-                if (crate.saveWithFullMetadata().equals(saved.tag)) { return; }
-                ((Container) crate).clearContent();
-                crate.load(saved.tag);
-                crate.setChanged();
-                level.sendBlockUpdated(pos, crate.getBlockState(), crate.getBlockState(), 2);
-                return;
-            }
-            BlockEntity lost = BlockEntity.loadStatic(pos, saved.state, saved.tag);
-            if (lost != null) {
-                lost.setLevel(level);
-                Containers.dropContents(level, pos, (Container) lost);
-            }
+    private void rewindBlockEntities() {
+        blockEntities.forEach((pos, tag) -> {
+            BlockEntity entity = level.getBlockEntity(pos);
+            if (entity == null || !tag.getString("id").equals(String.valueOf(BlockEntityType.getKey(entity.getType())))
+                    || entity.saveWithFullMetadata().equals(tag)) { return; }
+            Clearable.tryClear(entity);
+            entity.load(tag);
+            entity.setChanged();
+            level.sendBlockUpdated(pos, entity.getBlockState(), entity.getBlockState(), Block.UPDATE_CLIENTS);
         });
     }
 
@@ -164,20 +198,6 @@ public class SavedItems {
         for (int i = slots.size(); i < stacks.size(); i++) {
             Containers.dropItemStack(now.level(), now.getX(), now.getY(), now.getZ(), stacks.get(i).copy());
         }
-    }
-
-    private List<BlockEntity> findCrates() {
-        List<BlockEntity> found = new ArrayList<>();
-        for (ChunkPos pos : chunks) {
-            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-            if (chunk == null) { continue; }
-            for (BlockEntity entity : chunk.getBlockEntities().values()) {
-                if (entity instanceof Container && !(entity instanceof JukeboxBlockEntity)
-                        && !(entity instanceof ChiseledBookShelfBlockEntity)
-                        && area.contains(Vec3.atCenterOf(entity.getBlockPos()))) { found.add(entity); }
-            }
-        }
-        return found;
     }
 
     private static List<SlotAccess> slotsOf(Entity entity, boolean dead) {
@@ -224,7 +244,10 @@ public class SavedItems {
     }
 
     private static boolean isLoose(Entity entity) {
-        return entity.getType() == EntityType.ITEM || entity instanceof AbstractArrow;
+        return entity.getType() == EntityType.ITEM || entity instanceof AbstractArrow || entity instanceof Boat
+                || entity instanceof AbstractMinecart || entity instanceof ArmorStand || entity instanceof EndCrystal
+                || entity instanceof FallingBlockEntity || entity instanceof PrimedTnt
+                || entity instanceof HangingEntity && !(entity instanceof LeashFenceKnotEntity);
     }
 
     private static boolean isDestroyed(Entity entity) {
