@@ -3836,13 +3836,6 @@ public class PowersKillerQueen extends NewPunchingStand {
 
     private final Map<Integer, Fallen> fallen = new HashMap<>();
 
-    private static CompoundTag snapshot(LivingEntity entity) {
-        CompoundTag tag = entity.saveWithoutId(new CompoundTag());
-        tag.putString("id", EntityType.getKey(entity.getType()).toString());
-        tag.remove("Passengers");
-        return tag;
-    }
-
     private void blowUp(Entity target, DamageSource source, float damage) {
         if (!(target instanceof LivingEntity victim) || target instanceof KingCrimsonCloneEntity) {
             target.hurt(source, damage);
@@ -3853,7 +3846,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         AABB area = victim.getBoundingBox().inflate(2);
         List<ItemEntity> oldItems = level.getEntitiesOfClass(ItemEntity.class, area);
         List<ExperienceOrb> oldOrbs = level.getEntitiesOfClass(ExperienceOrb.class, area);
-        CompoundTag whole = snapshot(victim);
+        CompoundTag whole = SavedItems.tagOf(victim);
 
         victim.hurt(source, damage);
         if (victim.isAlive()) { return; }
@@ -3862,7 +3855,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, area, i -> !oldItems.contains(i))) {
             items.put(item, item.getItem().copy());
         }
-        CompoundTag stripped = snapshot(victim);
+        CompoundTag stripped = SavedItems.tagOf(victim);
         stripped.putFloat("Health", whole.getFloat("Health"));
         fallen.put(victim.getId(), new Fallen(victim, whole, stripped, items,
                 level.getEntitiesOfClass(ExperienceOrb.class, area, orb -> !oldOrbs.contains(orb))));
@@ -5341,6 +5334,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         float range = ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustRewindRange;
         combatSavedBTDinit();
         clearEntitiesSeconds();
+        savedItems = new SavedItems((ServerLevel) self.level(), pos, range);
 
         List<Entity> entities = MainUtil.genHitbox(this.self.level(),
                 pos.x(), pos.y(), pos.z(), range, range, range);
@@ -5354,6 +5348,8 @@ public class PowersKillerQueen extends NewPunchingStand {
             this.combatSavedBTD.putIfAbsent(ent.getId(), second);
         }
     }
+
+    private SavedItems savedItems;
 
     public HashSet<Entity> getDayEntities(Vec3 pos) {
         float range = ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustRewindRange;
@@ -5396,6 +5392,7 @@ public class PowersKillerQueen extends NewPunchingStand {
     public void clearEntitiesSeconds() {
         combatSavedBTDinit();
         this.combatSavedBTD.clear();
+        savedItems = null;
     }
 
     public int getMaxBitesTheDustDetonations() {
@@ -5446,6 +5443,7 @@ public class PowersKillerQueen extends NewPunchingStand {
 
         detectWhoBitedTheDust(target, false);
         restoreFallen();
+        savedItems.rewind(self, target);
 
         if (!bitedTheDust.isEmpty()) {
             if ( self instanceof Player player
@@ -5547,6 +5545,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         convertBitedTheDustCombatToDay();
         detectWhoBitedTheDust(target, true);
         restoreFallen();
+        savedItems.rewind(self, target);
         HashSet<Entity> list = getDayEntities(target.getPosition(1));
 
         btdTicks = 0;
@@ -5631,6 +5630,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         this.stopSoundsIfNearby(BTD_PLANT, 100, true);
 
         syncBombStatus(BITES_THE_DUST_BIGGER);
+        saveCombatEntitiesSeconds(target.getPosition(1));
 
         return true;
     }
