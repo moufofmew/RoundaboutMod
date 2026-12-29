@@ -140,6 +140,7 @@ public class ForgeEvents {
         event.put(ForgeEntities.GOLD_EXPERIENCE_REQUIEM.get(), StandEntity.createStandAttributes().build());
         event.put(ForgeEntities.GOLD_EXPERIENCE_BETA.get(), StandEntity.createStandAttributes().build());
         event.put(ForgeEntities.GOLD_EXPERIENCE_REQUIEM_DEIMOS.get(), StandEntity.createStandAttributes().build());
+        event.put(ForgeEntities.BALL_BREAKER.get(), StandEntity.createStandAttributes().build());
         event.put(ForgeEntities.SILVER_CHARIOT.get(), StandEntity.createStandAttributes().build());
         event.put(ForgeEntities.SILVER_CHARIOT_ANUBIS.get(), StandEntity.createStandAttributes().build());
         event.put(ForgeEntities.SILVER_CHARIOT_PHARAOH.get(), StandEntity.createStandAttributes().build());
@@ -1025,6 +1026,7 @@ public class ForgeEvents {
         ModParticles.RAIN_SHARD_1 = ForgeParticles.RAIN_SHARD_1.get();
         ModParticles.RAIN_SHARD_2 = ForgeParticles.RAIN_SHARD_2.get();
         ModParticles.RAIN_SHARD_3 = ForgeParticles.RAIN_SHARD_3.get();
+        ModParticles.SIMPLE_RAINDROP = ForgeParticles.SIMPLE_RAINDROP.get();
 
         FireBlock fire = (FireBlock) Blocks.FIRE;
         ((IFireBlock) fire).roundabout$bootstrap();
