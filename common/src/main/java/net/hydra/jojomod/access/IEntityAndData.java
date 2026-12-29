@@ -83,6 +83,7 @@ public interface IEntityAndData {
     void roundabout$initialDayCheck(int day);
     void roundabout$setInitialDaySec();
     SavedSecond roundabout$getInitialDaySec();
+    void roundabout$copyInitialDay(Entity from);
 
     SavedSecond roundabout$getLastSavedSecond();
     void roundabout$addSecondToQueue();

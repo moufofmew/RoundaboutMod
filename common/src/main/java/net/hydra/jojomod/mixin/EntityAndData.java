@@ -1184,6 +1184,13 @@ public abstract class EntityAndData implements IEntityAndData {
 
     @Unique
     @Override
+    public void roundabout$copyInitialDay(Entity from) {
+        initialDaySecond = ((IEntityAndData) from).roundabout$getInitialDaySec();
+        lastDay = (int) level.getDayTime() / 24000;
+    }
+
+    @Unique
+    @Override
     public void roundabout$initialDayCheck(int day) {
         Entity self = (Entity)(Object)this;
         if (lastDay != day && SavedSecond.canTeleportTo(self.level(), self.getPosition(1), self)) {

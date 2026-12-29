@@ -48,9 +48,11 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -81,6 +83,7 @@ import net.minecraft.world.entity.raid.Raider;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
@@ -2757,6 +2760,7 @@ public class PowersKillerQueen extends NewPunchingStand {
             clearEntitiesSeconds();
             clearBitedTheDust();
             clearDayBitedTheDust();
+            fallen.clear();
             btdTicks = -1;
             btdTicksMax = 0;
             btdShieldPoints = maximunBtdShieldPoints;
@@ -3827,6 +3831,107 @@ public class PowersKillerQueen extends NewPunchingStand {
         }
     }
 
+    private record Fallen(LivingEntity body, CompoundTag whole, CompoundTag stripped,
+                          Map<ItemEntity, ItemStack> items, List<ExperienceOrb> orbs) {}
+
+    private final Map<Integer, Fallen> fallen = new HashMap<>();
+
+    private static CompoundTag snapshot(LivingEntity entity) {
+        CompoundTag tag = entity.saveWithoutId(new CompoundTag());
+        tag.putString("id", EntityType.getKey(entity.getType()).toString());
+        tag.remove("Passengers");
+        return tag;
+    }
+
+    private void blowUp(Entity target, DamageSource source, float damage) {
+        if (!(target instanceof LivingEntity victim) || target instanceof KingCrimsonCloneEntity) {
+            target.hurt(source, damage);
+            return;
+        }
+
+        Level level = victim.level();
+        AABB area = victim.getBoundingBox().inflate(2);
+        List<ItemEntity> oldItems = level.getEntitiesOfClass(ItemEntity.class, area);
+        List<ExperienceOrb> oldOrbs = level.getEntitiesOfClass(ExperienceOrb.class, area);
+        CompoundTag whole = snapshot(victim);
+
+        victim.hurt(source, damage);
+        if (victim.isAlive()) { return; }
+
+        Map<ItemEntity, ItemStack> items = new HashMap<>();
+        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, area, i -> !oldItems.contains(i))) {
+            items.put(item, item.getItem().copy());
+        }
+        CompoundTag stripped = snapshot(victim);
+        stripped.putFloat("Health", whole.getFloat("Health"));
+        fallen.put(victim.getId(), new Fallen(victim, whole, stripped, items,
+                level.getEntitiesOfClass(ExperienceOrb.class, area, orb -> !oldOrbs.contains(orb))));
+    }
+
+    private void restoreFallen() {
+        ServerLevel level = (ServerLevel) self.level();
+        for (Fallen soul : fallen.values()) {
+            boolean intact = soul.items.entrySet().stream().allMatch(drop ->
+                    !drop.getKey().isRemoved() && ItemStack.matches(drop.getKey().getItem(), drop.getValue()));
+            Entity restored = soul.body instanceof ServerPlayer
+                    ? restorePlayer(level, soul, intact) : restoreMob(level, soul, intact);
+            if (restored != null) {
+                ((IEntityAndData) restored).roundabout$copyInitialDay(soul.body);
+                soul.orbs.forEach(Entity::discard);
+            }
+        }
+        fallen.clear();
+    }
+
+    private Entity restoreMob(ServerLevel level, Fallen soul, boolean intact) {
+        LivingEntity body = soul.body;
+        Entity mob = EntityType.create(intact ? soul.whole : soul.stripped, level).orElse(null);
+        if (mob == null) { return null; }
+
+        if (!body.isRemoved()) {
+            body.setHealth(1);
+            body.discard();
+        }
+        if (intact) { soul.items.keySet().forEach(Entity::discard); }
+        mob.setId(body.getId());
+        level.addFreshEntity(mob);
+        return mob;
+    }
+
+    private Entity restorePlayer(ServerLevel level, Fallen soul, boolean intact) {
+        LivingEntity body = soul.body;
+        CompoundTag whole = soul.whole;
+        PlayerList players = level.getServer().getPlayerList();
+        ServerPlayer player = players.getPlayer(body.getUUID());
+        if (player == null || player.getId() != body.getId()) { return null; }
+
+        if (player.isDeadOrDying()) {
+            player = players.respawn(player, true);
+            player.connection.player = player;
+            player.setHealth(player.getMaxHealth());
+        }
+        if (player.isSpectator()) { player.setGameMode(GameType.byId(whole.getInt("playerGameType"))); }
+        player.teleportTo(level, body.getX(), body.getY(), body.getZ(), body.getYRot(), body.getXRot());
+
+        Inventory inventory = player.getInventory();
+        if (intact && !soul.items.isEmpty() && inventory.isEmpty()) {
+            soul.items.keySet().forEach(Entity::discard);
+            inventory.load(whole.getList("Inventory", Tag.TAG_COMPOUND));
+        } else {
+            for (ItemEntity item : soul.items.keySet()) {
+                if (!item.isRemoved()) {
+                    item.discard();
+                    inventory.placeItemBackInInventory(item.getItem());
+                }
+            }
+        }
+
+        player.setExperienceLevels(whole.getInt("XpLevel"));
+        player.experienceProgress = whole.getFloat("XpP");
+        player.totalExperience = whole.getInt("XpTotal");
+        return player;
+    }
+
     public void detectBitedTheDustCombat() {
         bitedTheDustInit();
         int minSecs = ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustCombatMinimunForFullBlow * 20;
@@ -3856,10 +3961,10 @@ public class PowersKillerQueen extends NewPunchingStand {
 
 
                         if (MainUtil.getReducedDamage(target)) {
-                            target.hurt(dmg,
+                            blowUp(target, dmg,
                                     ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustCombatPlayersDamage * multiplier);
                         }else {
-                            target.hurt(dmg,
+                            blowUp(target, dmg,
                                     ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustCombatMobsDamage * multiplier);
                         }
 
@@ -3870,7 +3975,7 @@ public class PowersKillerQueen extends NewPunchingStand {
                             S2CPacketUtil.sendPlaySoundPacket(pl, this.self.getId(), getExplosionByteSound());
                         }
                     }
-                }else {
+                }else if (!fallen.containsKey(id)) {
                     toRemoveFromList.add(id);
                 }
             }
@@ -3914,10 +4019,10 @@ public class PowersKillerQueen extends NewPunchingStand {
 
                         if(target != null) {
                             if (MainUtil.getReducedDamage(target)) {
-                                target.hurt(dmg,
+                                blowUp(target, dmg,
                                         multiplier * ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustDayPlayersDamage);
                             } else {
-                                target.hurt(dmg,
+                                blowUp(target, dmg,
                                         multiplier * ClientNetworking.getAppropriateConfig().killerQueenSettings.bitesTheDustDayMobsDamage);
                             }
 
@@ -5340,6 +5445,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         }
 
         detectWhoBitedTheDust(target, false);
+        restoreFallen();
 
         if (!bitedTheDust.isEmpty()) {
             if ( self instanceof Player player
@@ -5440,6 +5546,7 @@ public class PowersKillerQueen extends NewPunchingStand {
         dayBitedTheDustinit();
         convertBitedTheDustCombatToDay();
         detectWhoBitedTheDust(target, true);
+        restoreFallen();
         HashSet<Entity> list = getDayEntities(target.getPosition(1));
 
         btdTicks = 0;

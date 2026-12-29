@@ -210,7 +210,7 @@ public abstract class PlayerEntityServer extends Player implements IPlayerEntity
     // note for future devs: respawn also checks for respawns from elsewhere, like respawning after beating the game. $$1 returns true if they were previously alive and not dead
     @Inject(method = "restoreFrom(Lnet/minecraft/server/level/ServerPlayer;Z)V", at = @At(value = "TAIL"))
     public void roundabout$respawn(ServerPlayer $$0, boolean $$1, CallbackInfo info) {
-        if ($$0.level().getGameRules().getBoolean(ModGamerules.ROUNDABOUT_KEEP_STANDS_ON_DEATH)){
+        if ($$1 || $$0.level().getGameRules().getBoolean(ModGamerules.ROUNDABOUT_KEEP_STANDS_ON_DEATH)){
             ((StandUser)this).roundabout$setStandDisc(MainUtil.saveToDiscData($$0,((StandUser)$$0).roundabout$getStandDisc()));
         } else {
             if (ClientNetworking.getAppropriateConfig().itemSettings.standDiscsDropWithKeepGameRuleOff){
@@ -253,9 +253,9 @@ public abstract class PlayerEntityServer extends Player implements IPlayerEntity
                     ipe.roundabout$getIdleYOffset(),
                     anchorPlaceAttack);
 
-            if (!this.level().getGameRules().getBoolean(ModGamerules.ROUNDABOUT_LOSE_FATE_ON_DEATH)) {
+            if ($$1 || !this.level().getGameRules().getBoolean(ModGamerules.ROUNDABOUT_LOSE_FATE_ON_DEATH)) {
                 byte strat = ((IPlayerEntity) $$0).rdbt$getRespawnStrategy();
-                if (strat < 1) {
+                if ($$1 || strat < 1) {
                     ipe.roundabout$setFate(((IPlayerEntity) $$0).roundabout$getFate());
                 }
             }
